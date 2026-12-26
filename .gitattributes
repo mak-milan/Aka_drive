@@ -1,4 +1,5 @@
 * text=auto
+ProjectSettings/** text=auto eol=lf
 
 *.cs        text eol=lf
 *.shader    text eol=lf
