@@ -54,7 +54,7 @@ foreach($s in 'true','false'){
     $g.TranslateTransform(192,777)
     $g.RotateTransform(-90)
     $g.MultiplyTransform([System.Drawing.Drawing2D.Matrix]::new(1,0,-0.22,1,0,0))
-    $g.DrawString('ОКА',$font,$brush,[single]-186,[single]0,$style)
+    $g.DrawString('АКА',$font,$brush,[single]-186,[single]0,$style)
     foreach($x in 268,380,492){$g.FillRectangle($brush,$x,-124,78,247)}
     Save-SignCanvas "rally$s"
 }

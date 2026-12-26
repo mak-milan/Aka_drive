@@ -113,9 +113,16 @@ namespace Oka
                 GUIUtility.RotateAroundPivot(19,pivot);
                 Box(pivot.x,pivot.y-11,9,24,Gold);GUI.matrix=m;
             }
-            Text(x+40,y-2,88,44,"ОКА",33,White,TextAnchor.MiddleLeft,true);
-            Box(x+130,y+9,1,24,new Color(1,1,1,.4f));
-            Text(x+148,y,230,42,"ВАЗ-1111",15,White);
+            Text(x+47,y-2,157,44,car.Sedan?"ЧИРИК":"АКА",33,White,TextAnchor.MiddleLeft,true);
+            float edge=x+(car.Sedan?189:130);
+            Box(edge,y+9,1,24,new Color(1,1,1,.4f));
+            Text(edge+18,y,125,42,car.Sedan?"ВАЗ-2101":"ВАЗ-1111",15,White);
+        }
+        void VehiclePicker(float cx,float y)
+        {
+            Box(cx-148,y-5,296,52,Ink,10);
+            if(Button(cx-143,y,140,42,"Ака",!car.Sedan,17))Choose(Vehicle.Aka);
+            if(Button(cx+3,y,140,42,"Чирик",car.Sedan,17))Choose(Vehicle.Chirik);
         }
         void Palette(float x,float y)
         {
@@ -144,6 +151,7 @@ namespace Oka
         {
             GUI.DrawTexture(new Rect(0,0,width*.59f,height),shade);
             Brand(65,35);TopBar();
+            VehiclePicker(width*.677f,107);
             if(Button(width-341,31,96,42,"ВЫХОД",false,14))Application.Quit();
             float y=height*.5f-222;
             Box(76,y+13,36,3,Gold);
@@ -176,6 +184,7 @@ namespace Oka
         void Settings()
         {
             GUI.DrawTexture(new Rect(0,0,width*.67f,height),shade);
+            VehiclePicker(width*.705f,78);
             float x=72,y=height*.5f-316;
             Box(x-29,y-21,555,674,Ink,15);
             Text(x,y,366,51,"НАСТРОЙКИ",35,Gold,TextAnchor.MiddleLeft,true);
@@ -204,7 +213,9 @@ namespace Oka
         void Garage()
         {
             Box(0,0,width,88,Faint);Brand(60,22);
-            Center(0,0,width,88,"Вращайте мышью    /    Колесо меняет расстояние",16,Soft);
+            VehiclePicker(width*.5f,23);
+            Text(width*.5f+171,15,230,29,"Мышь и колесо    /    Обзор",14,Soft);
+            Text(width*.5f+171,44,230,29,muted?"M    Включить звук":"W    Газ",15,Gold);
             if(Button(width-233,22,179,44,"Esc    НАЗАД"))Home();
             Box(0,height-104,width,104,Ink);
             Palette(55,height-52);Text(378,height-80,200,56,OkaCar.Names[color],18,White);
@@ -214,6 +225,7 @@ namespace Oka
         void FriendsScreen()
         {
             GUI.DrawTexture(new Rect(0,0,width*.67f,height),shade);
+            if(room==null || !room.Pending)VehiclePicker(width*.705f,78);
             float x=72,y=height*.5f-316;
             Box(x-29,y-21,555,674,Ink,15);
             Text(x,y,366,51,"С ДРУЗЬЯМИ",35,Gold,TextAnchor.MiddleLeft,true);
@@ -245,7 +257,7 @@ namespace Oka
                 Box(x,row,496,49,new Color(1,1,1,p==null?.025f:.075f),6);
                 if(p!=null)Dot(x+26,row+24,10,OkaCar.Paint(p.Paint));
                 Text(x+49,row,285,49,p==null?"Свободно":p.Name+(room.MySlot==i?"   ·   вы":""),18,p==null?Soft:White);
-                if(i==0)Right(x+305,row,172,49,"ХОСТ",14,Gold);
+                if(p!=null)Right(x+305,row,172,49,(i==0?"ХОСТ    /    ":"")+(p.Model==Vehicle.Chirik?"Чирик":"Ака"),15,i==0?Gold:Soft);
             }
             Palette(x,y+362);Right(x+309,y+339,187,45,OkaCar.Names[color],16,White);
             if(host)

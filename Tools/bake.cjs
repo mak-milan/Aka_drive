@@ -32,6 +32,31 @@ const build=new Function('THREE','document','scene',[
   'for(let i=0;i<520;i++)rand(); const oka=makeOka();const sky=makeWorld();scene.remove(sky);return {oka,nodes,lengthM};'
 ].join('\n'));
 const {oka,nodes,lengthM}=build(THREE,document,scene);
+// The web export has already joined the lettering to other meshes. Reuse its
+// final A for the first letter of each plate and the small tailgate badge.
+function relabel(group,finish,z,first,last,shift){
+  const mesh=group.children.find(o=>o.material?.name===finish);
+  const g=mesh.geometry,p=g.attributes.position;
+  const old=[],copy=[],indices=[],letter=[];
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i);
+    if(Math.abs(p.getZ(i)+group.position.z-z)>.00001)continue;
+    if(x>first[0] && x<first[1])old.push(i);
+    if(x>last[0] && x<last[1])copy.push(i);
+  }
+  if(old.length<copy.length || copy.length!==11)throw Error('Check badge bounds on '+group.name);
+  for(let i=0;i<g.index.count;i+=3){
+    const tri=Array.from(g.index.array.subarray(i,i+3));
+    if(!old.includes(tri[0]))indices.push(...tri);
+    if(copy.includes(tri[0]))letter.push(...tri.map(v=>old[copy.indexOf(v)]));
+  }
+  copy.forEach((v,i)=>p.setXYZ(old[i],p.getX(v)+shift,p.getY(v),p.getZ(v)));
+  g.setIndex(indices.concat(letter));
+}
+const body=oka.car.getObjectByName('Body');
+relabel(body,'plastic',1.570,[-.13,-.045],[.045,.13],-.174);
+relabel(body,'plastic',-1.570,[.045,.13],[-.13,-.045],.174);
+relabel(body.getObjectByName('Hatch.Hinge'),'metal',1.541,[-.396,-.359],[-.32835,-.297],-.0645);
 const track=new Float32Array(2+nodes.length*6);
 track.set([lengthM,nodes.length]);
 nodes.forEach((p,i)=>track.set([p.x,p.y,-p.z,p.rx,-p.rz,p.grade],2+i*6));

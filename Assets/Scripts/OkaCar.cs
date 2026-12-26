@@ -4,15 +4,20 @@ using static UnityEngine.Mathf;
 
 namespace Oka
 {
+    public enum Vehicle : byte { Aka, Chirik }
+
     public sealed class OkaCar
     {
         public static readonly string[] Colors={"#ceb997","#c62133","#fc6524","#ffcb17","#29bd96","#247dda","#9555d7","#f5f6fa","#292e3a"};
         public static readonly string[] Names={"Шампань","Вишня","Апельсин","Лимон","Мята","Лагуна","Сирень","Снег","Графит"};
         public static Color Paint(int i){ColorUtility.TryParseHtmlString(Colors[i],out var c);return c;}
         public readonly Transform Root;
+        public readonly Vehicle Model;
+        public bool Sedan=>Model==Vehicle.Chirik;
         public readonly bool[] Open=new bool[3];
         readonly float[] panel=new float[3];
-        readonly Transform body,left,right,hood,trunk,steering,tach,speed;
+        readonly Transform body,left,right,rearLeft,rearRight,hood,trunk,steering,tach,speed;
+        readonly GameObject bonnetFrame,bootFrame;
         readonly Transform[] wheels;
         readonly List<(Transform a,Transform b,Transform rod)> supports=new List<(Transform,Transform,Transform)>();
         readonly Dictionary<string,Material> finishes=new Dictionary<string,Material>();
@@ -23,13 +28,19 @@ namespace Oka
         float spin;
         int paint=-1;
 
-        public OkaCar(Transform model,Material glass=null,Material rubber=null)
+        public OkaCar(Transform model,Vehicle vehicle,Material glass=null,Material rubber=null)
         {
-            Root=model;
+            Root=model;Model=vehicle;
             reflection=glass;
             body=Root.Find("Body");
             left=body.Find("Door.L");right=body.Find("Door.R");
+            rearLeft=body.Find("RearDoor.L");rearRight=body.Find("RearDoor.R");
             hood=body.Find("Bonnet.Hinge");trunk=body.Find("Hatch.Hinge");
+            if(Sedan)
+            {
+                bonnetFrame=hood.Find("Inner frame").gameObject;
+                bootFrame=trunk.Find("Inner frame").gameObject;
+            }
             steering=body.Find("Steering");tach=body.Find("Needle0");speed=body.Find("Needle1");
             wheels=new[]{Root.Find("Wheel.FL"),Root.Find("Wheel.FR"),Root.Find("Wheel.RL"),Root.Find("Wheel.RR")};
             foreach(var r in Root.GetComponentsInChildren<MeshRenderer>())
@@ -61,7 +72,8 @@ namespace Oka
                 for(int i=0;i<2;i++)
                 {
                     var t=marks[i]=new GameObject("Skid").AddComponent<TrailRenderer>();
-                    t.transform.SetParent(Root,false);t.transform.localPosition=new Vector3(i==0?-.61f:.61f,.03f,-1.11f);
+                    var axle=wheels[i+2].localPosition;
+                    t.transform.SetParent(Root,false);t.transform.localPosition=new Vector3(axle.x,.03f,axle.z);
                     t.time=8;t.widthMultiplier=.14f;t.minVertexDistance=.13f;
                     t.sharedMaterial=rubber;t.emitting=false;
                     t.startColor=t.endColor=new Color(.085f,.07f,.09f,.58f);
@@ -87,6 +99,12 @@ namespace Oka
             }
         }
 
+        public void Release()
+        {
+            foreach(var material in finishes.Values)Object.Destroy(material);
+            Root.gameObject.SetActive(false);
+            Object.Destroy(Root.gameObject);
+        }
         public void SetColor(int i)
         {
             if(paint==i)return;
@@ -115,18 +133,31 @@ namespace Oka
         public void Animate(Drive d,float dt,bool inside)
         {
             float steer=d?.Steer??0;
-            if(d!=null && !d.Finished)spin=(spin+d.Speed*dt/.264f*Rad2Deg)%360;
+            if(d!=null && !d.Finished)spin=(spin+d.Speed*dt/wheels[0].localPosition.y*Rad2Deg)%360;
             for(int i=0;i<4;i++)wheels[i].localRotation=Quaternion.Euler(spin,i<2?steer*.48f*Rad2Deg:0,0);
             steering.localRotation=Quaternion.AngleAxis(-steer*1.75f*Rad2Deg,new Vector3(0,-.345f,.939f));
             body.localRotation=Quaternion.Euler(-(d?.Pitch??0)*Rad2Deg,0,(d?.Roll??0)*Rad2Deg);
-            tach.localRotation=Quaternion.Euler(0,0,180*(1.135f-1.27f*(.11f+.77f*(d?.Rpm??0)))-2.91f*Rad2Deg);
-            speed.localRotation=Quaternion.Euler(0,0,180*(1.135f-1.27f*(d?.Kmh??0)/200)-3.55f*Rad2Deg);
+            if(Sedan)
+                speed.localRotation=Quaternion.Euler(0,0,Atan((1-(d?.Kmh??0)/80)*1.16f)*Rad2Deg);
+            else
+            {
+                tach.localRotation=Quaternion.Euler(0,0,180*(1.135f-1.27f*(.11f+.77f*(d?.Rpm??0)))-2.91f*Rad2Deg);
+                speed.localRotation=Quaternion.Euler(0,0,180*(1.135f-1.27f*(d?.Kmh??0)/200)-3.55f*Rad2Deg);
+            }
             for(int i=0;i<3;i++)panel[i]=MoveTowards(panel[i],Open[i]?1:0,dt*1.35f);
             float A(int i)=>SmoothStep(0,1,panel[i]);
             left.localRotation=Quaternion.Euler(0,A(0)*69,0);
             right.localRotation=Quaternion.Euler(0,-A(0)*69,0);
-            hood.localRotation=Quaternion.Euler(-A(1)*71,0,0);
-            trunk.localRotation=Quaternion.Euler(A(2)*95,0,0);
+            if(Sedan)
+            {
+                rearLeft.localRotation=Quaternion.Euler(0,A(0)*63,0);
+                rearRight.localRotation=Quaternion.Euler(0,-A(0)*63,0);
+                // Concealed braces need no draw calls or shadows during a race.
+                if(bonnetFrame.activeSelf!=(panel[1]>0))bonnetFrame.SetActive(panel[1]>0);
+                if(bootFrame.activeSelf!=(panel[2]>0))bootFrame.SetActive(panel[2]>0);
+            }
+            hood.localRotation=Quaternion.Euler(A(1)*(Sedan?67:-71),0,0);
+            trunk.localRotation=Quaternion.Euler(A(2)*(Sedan?78:95),0,0);
             foreach(var pair in supports)
             {
                 var dir=pair.b.position-pair.a.position;

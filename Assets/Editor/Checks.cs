@@ -43,6 +43,10 @@ public static class Checks
         reverse.Recover(c);
         Check(reverse.Speed==0 && reverse.W==0,"recovery");
         var lake=c;
+        var sedan=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Chirik.oka").transform;
+        foreach(var part in new[]{"Door.L","Door.R","RearDoor.L","RearDoor.R","Bonnet.Hinge","Hatch.Hinge","Steering","Needle1"})
+            Check(sedan.Find("Body/"+part)?.GetComponentInChildren<MeshRenderer>()!=null,"Chirik "+part);
+        Check(Abs(sedan.Find("Wheel.FL").localPosition.z-sedan.Find("Wheel.RL").localPosition.z-2.424f)<.001f,"Chirik wheelbase");
         var city=new Course(AssetDatabase.LoadAssetAtPath<TextAsset>("Assets/Resources/YaroslavlTrack.bytes"),true);
         var model=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Yaroslavl.oka");
         Check(model && model.transform.Find("start") && model.transform.Find("finish"),"city scenery and timing gantry");
@@ -75,8 +79,36 @@ public static class Checks
             Check(marathon.Finished && marathon.Cleared==80 && marathon.Lap==10 &&
                 marathon.Splits[79]==marathon.Time,"ten laps and 80 checkpoints, "+route.Name);
         }
+        Sound();
         Network(lake,city,false,1);
         Network(lake,city,true,2);
+    }
+
+    static void Sound()
+    {
+        foreach(int rate in new[]{44100,48000})
+        {
+            double Rms(bool sedan)
+            {
+                var motor=new EngineSound(rate,sedan);
+                var samples=new float[1024];
+                double sum=0;
+                for(int n=0;n<200;n++)
+                {
+                    motor.Render(samples,2,n<120,Min(1,n/90f),n<95?1:0,n*.25f,n>95?.8f:0,n<90?1:2,n>104);
+                    for(int i=0;i<samples.Length;i+=2)
+                    {
+                        float s=samples[i];
+                        if(s!=samples[i+1] || Abs(s)>=1)throw new Exception("Invalid stereo sample");
+                        if(n<100)sum+=s*s;
+                    }
+                }
+                Check(Array.TrueForAll(samples,v=>v==0),"engine fades to silence");
+                return Math.Sqrt(sum/51200);
+            }
+            double a=Rms(false),b=Rms(true);
+            Check(a>.01 && b>.01 && Math.Abs(a-b)>.0001,"different engine signals at "+rate+" Hz");
+        }
     }
 
     static void Network(Course lake,Course city,bool useCity,int laps)
@@ -95,7 +127,7 @@ public static class Checks
         Check(!host.Racing,"one player cannot start a multiplayer race");
         string invite=host.Invite("127.0.0.1");
         double clock=0;
-        first.Join(invite,"Аня",2,clock);
+        first.Join(invite,"Аня",2,clock,Vehicle.Chirik);
         invalid.Join(invite.Substring(0,invite.Length-1)+(invite.EndsWith("0")?"1":"0"),"???",3,clock);
         second.Join(invite,"Лев",5,clock);
         third.Join(invite,"Егор",4,clock);
@@ -115,20 +147,24 @@ public static class Checks
         RunTicks(120);
         Check(host.Count==4 && first.Count==4 && third.Count==4 && first.Me.Name=="Аня","four direct peers");
         Check(first.Track==c && first.Laps==laps && third.Track==c,"host track and laps sync");
+        Check(third.Players[first.MySlot].Model==Vehicle.Chirik && first.Players[0].Model==Vehicle.Aka,"vehicle on join");
         first.Begin(clock);RunTicks(20);
         Check(!first.Racing && !host.Racing,"only the creator can start");
         Check(invalid.Error!=null && invalid.Error.Contains("код"),"wrong invitation denied");
         full.Join(invite,"Лишний",1,clock);RunTicks(50);
         Check(full.Error!=null && full.Error.Contains("заняты"),"room capacity");
-        first.SetPaint(7);RunTicks(40);
+        first.SetPaint(7);first.SetVehicle(Vehicle.Aka);host.SetVehicle(Vehicle.Chirik);RunTicks(40);
+        Check(host.Players[first.MySlot].Model==Vehicle.Aka && first.Players[0].Model==Vehicle.Chirik,"lobby vehicle sync");
         Check(host.Players[first.MySlot].Paint==7,"paint sync");
         second.Dispose();third.Dispose();RunTicks(40);
         Check(host.Count==2 && first.Count==2,"leave and refresh");
         host.Begin(clock);
+        first.SetVehicle(Vehicle.Chirik);
         late.Join(invite,"Опоздал",1,clock);
         RunTicks(110);
         Check(late.Error!=null && late.Error.Contains("начался"),"late join denied");
         Check(first.Racing && first.Clock<0 && host.Me.Car.Speed==0 && first.Me.Car.Speed==0,"countdown locks cars");
+        Check(first.Me.Model==Vehicle.Aka && first.Players[0].Model==Vehicle.Chirik,"grid models locked");
         RunTicks(240);
         Check(first.Me.Car.Path>0 && host.Me.Car.Path>0 && first.Players[0].Car.Path>0,"both cars cross start");
         for(int i=0;i<190*laps&&!host.AllFinished;i++)RunTicks(60);

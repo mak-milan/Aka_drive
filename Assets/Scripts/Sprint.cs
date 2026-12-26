@@ -22,6 +22,10 @@ namespace Oka
         int selectedLaps, laps, volume;
         Drive drive;
         OkaCar car;
+        OkaCar aka,chirik;
+        GameObject chirikPrefab;
+        Material glass;
+        Vehicle selected;
         readonly OkaCar[] rivals=new OkaCar[4];
         Motor motor;
         Camera rear;
@@ -32,7 +36,7 @@ namespace Oka
         string driver, invite="", error="", notice="", address="";
         List<string> addresses;
         bool record, muted, requestRecovery;
-        float heading, angle, elevation, radius, best, flash, lastImpact, copyTimer;
+        float heading, angle, elevation, radius, best, flash, lastImpact, copyTimer,previewRpm;
         float[] splits;
         double remainder;
         static double Now=>Time.realtimeSinceStartupAsDouble;
@@ -54,8 +58,9 @@ namespace Oka
             rear.nearClipPlane=.16f;rear.farClipPlane=2700;rear.fieldOfView=36;
             rear.targetTexture=new RenderTexture(456,160,16);
             rear.aspect=2.85f;
-            var glass=new Material(mirrorMaterial){mainTexture=rear.targetTexture};
-            car=new OkaCar(model.transform,glass,rubber);
+            glass=new Material(mirrorMaterial){mainTexture=rear.targetTexture};
+            chirikPrefab=Resources.Load<GameObject>("Chirik");
+            aka=new OkaCar(model.transform,Vehicle.Aka,glass,rubber);
             motor=gameObject.AddComponent<Motor>();
             driver=PlayerPrefs.GetString("driverName","Пилот "+UnityEngine.Random.Range(10,100));
             selectedCity=PlayerPrefs.GetInt("city",0)==1;
@@ -67,7 +72,8 @@ namespace Oka
             color=Clamp(PlayerPrefs.GetInt("paint",1),0,8);
             muted=PlayerPrefs.GetInt("muted",0)==1;
             motor.Muted=muted;
-            car.SetColor(color);
+            selected=PlayerPrefs.GetInt("vehicle",0)==1?Vehicle.Chirik:Vehicle.Aka;
+            UseVehicle(selected);
             SetupHud();
             Home();
 #if OKA_CAPTURE
@@ -83,8 +89,31 @@ namespace Oka
         void Home()
         {
             room?.Dispose();room=null;error="";
+            UseVehicle(selected);
             SetRace(selectedCity?city:lake,selectedLaps);
             page=Page.Home;Park();Studio();
+        }
+        void UseVehicle(Vehicle value)
+        {
+            if(car!=null && car.Model==value)return;
+            if(car!=null)car.Root.gameObject.SetActive(false);
+            if(value==Vehicle.Chirik)
+                car=chirik??=new OkaCar(Instantiate(chirikPrefab).transform,value,glass,rubber);
+            else car=aka;
+            car.Root.gameObject.SetActive(true);
+            car.SetColor(color);
+            motor.Sedan=car.Sedan;
+        }
+        void Choose(Vehicle value)
+        {
+            if(value==selected || InRace)return;
+            selected=value;
+            Remember("vehicle",(int)value);
+            room?.SetVehicle(value);
+            UseVehicle(value);
+            if(page==Page.Inspect)Inspect();
+            else Park();
+            Studio();
         }
         static void Remember(string key,int value)
         {
@@ -123,7 +152,7 @@ namespace Oka
         float ParkingSpot=>course.City?2228:-20;
         void Park()
         {
-            drive=null;motor.Active=false;
+            drive=null;motor.Active=false;previewRpm=0;
             HideRivals();
             startSign.SetActive(true);finishSign.SetActive(false);
             car.Close();
@@ -140,7 +169,16 @@ namespace Oka
         void Panel(int i)
         {
             car.Open[i]=!car.Open[i];
-            if(car.Open[i])
+            if(car.Sedan && car.Open[1]!=car.Open[2])
+            {
+                angle=car.Open[1]?-1.57f:-.45f;
+                elevation=car.Open[1]?.88f:.68f;radius=3.86f;
+            }
+            else if(car.Sedan)
+            {
+                angle=-2.09f;elevation=.33f;radius=5.56f;
+            }
+            else if(car.Open[i])
             {
                 angle=i==0?-1.92f:i==1?-2.83f:-.32f;
                 elevation=i==1?.58f:.27f;radius=i==0?5.72f:i==1?5.28f:4.8f;
@@ -154,6 +192,7 @@ namespace Oka
         }
         void Friends()
         {
+            UseVehicle(selected);
             SetRace(selectedCity?city:lake,selectedLaps);
             page=Page.Friends;Park();addresses=Room.Addresses();
             index=0;address=addresses[0];error="";
@@ -168,8 +207,8 @@ namespace Oka
             error="";
             try
             {
-                if(host)room.Create(driver,color);
-                else room.Join(invite,driver,color,Now);
+                if(host)room.Create(driver,color,model:selected);
+                else room.Join(invite,driver,color,Now,selected);
             }
             catch(Exception e) when(e is SocketException || e is FormatException || e is ArgumentException)
             {
@@ -184,6 +223,8 @@ namespace Oka
         void Race()
         {
             page=Page.Race;
+            // Use the host's starting grid even if the last lobby edit was in transit.
+            if(Multiplayer){UseVehicle(room.Me.Model);car.SetColor(room.Me.Paint);}
             car.Close();
             drive=Multiplayer?room.Me.Car:new Drive(course,laps:laps);
             remainder=0;cue=-1;shownGate=0;lastImpact=0;requestRecovery=false;
@@ -206,6 +247,7 @@ namespace Oka
         void ReturnToRoom()
         {
             if(room.Host)room.Reset();
+            UseVehicle(selected);car.SetColor(color);
             page=Page.Friends;Park();
         }
         void ToggleSound(){muted=!muted;motor.Muted=muted;Remember("muted",muted?1:0);motor.Cue(660);}
@@ -233,6 +275,8 @@ namespace Oka
                 if(Hit(KeyCode.F))Screen.fullScreen=!Screen.fullScreen;
             }
             bool enter=Hit(KeyCode.Return)||Hit(KeyCode.KeypadEnter);
+            if((page==Page.Home || page==Page.Inspect || page==Page.Settings) && Hit(KeyCode.Tab))
+                Choose(car.Sedan?Vehicle.Aka:Vehicle.Chirik);
             if(Hit(KeyCode.Escape) || (Hit(KeyCode.P)&&InRace))
             {
                 if(page==Page.Race||page==Page.Pause)Pause();
@@ -299,6 +343,13 @@ namespace Oka
             }
             if(!InRace)
             {
+                if(page==Page.Inspect)
+                {
+                    bool rev=Input.GetKey(KeyCode.W);
+                    previewRpm=MoveTowards(previewRpm,rev?.88f:0,dt*(rev?1.18f:.79f));
+                    motor.Gear=0;motor.Rpm=previewRpm;motor.Gas=rev?1:0;
+                    motor.Speed=motor.Slip=0;motor.Inside=false;motor.Active=true;
+                }
                 car.Animate(null,dt,false);Studio();return;
             }
             if(!Multiplayer && page==Page.Race)
@@ -337,7 +388,9 @@ namespace Oka
                 if(Multiplayer)ShowRivals(dt);
             }
             motor.Active=page==Page.Race;
-            motor.Speed=Abs(drive.Speed);motor.Rpm=drive.Rpm;motor.Gas=(keys&Keys.Gas)!=0?1:0;
+            motor.Gear=drive.Gear;motor.Inside=view==2;
+            bool pulling=drive.Gear<0?(keys&Keys.Brake)!=0:(keys&Keys.Gas)!=0;
+            motor.Speed=Abs(drive.Speed);motor.Rpm=drive.Rpm;motor.Gas=pulling?1:0;
             motor.Slip=Max(drive.Slip,Abs(drive.W)>Drive.Width?.56f:0);
         }
 
@@ -352,7 +405,12 @@ namespace Oka
                     if(rivals[i]!=null)rivals[i].Root.gameObject.SetActive(false);
                     continue;
                 }
-                var r=rivals[i]??=new OkaCar(Instantiate(carPrefab).transform);
+                if(rivals[i]!=null && rivals[i].Model!=p.Model)
+                {
+                    rivals[i].Release();rivals[i]=null;
+                }
+                var prefab=p.Model==Vehicle.Chirik?chirikPrefab:carPrefab;
+                var r=rivals[i]??=new OkaCar(Instantiate(prefab).transform,p.Model);
                 r.Root.gameObject.SetActive(true);r.SetColor(p.Paint);
                 r.Move(course,p.Car,dt,!room.Host,false);
             }
@@ -365,6 +423,14 @@ namespace Oka
             float a=angle-course.Road(ParkingSpot).Yaw;
             var p=car.Root.position;
             float distance=page==Page.Settings||page==Page.Friends?radius*1.1f:radius;
+            if(car.Sedan)
+            {
+                if(menu)distance*=1.21f;
+                else if(car.Open[1]!=car.Open[2])
+                    p+=car.Root.forward*(car.Open[2]?-1.31f:1.26f);
+                else if(car.Open[1])distance*=.99f;
+                else distance*=1.06f;
+            }
             main.transform.position=p+new Vector3(Sin(a)*Cos(elevation),Sin(elevation),-Cos(a)*Cos(elevation))*distance*Min(1.13f,size)+Vector3.up*.71f;
             main.transform.LookAt(p+Vector3.up*.74f);
             main.fieldOfView=2*Atan(Tan((menu?37:42)*PI/360)*size/Min(1.13f,size))*Rad2Deg;
@@ -385,12 +451,13 @@ namespace Oka
             bool inside=view==2;
             if(view==0)
             {
-                cam.position=car.Root.position-front*(6.15f+v*.033f)+Vector3.up*(2.54f+v*.01f+bump);
+                cam.position=car.Root.position-front*((car.Sedan?6.65f:6.15f)+v*.033f)+Vector3.up*(2.54f+v*.01f+bump);
                 cam.LookAt(car.Root.position+front*4.6f+Vector3.up*.74f);main.fieldOfView=59+v*.26f;
             }
             else
             {
-                cam.position=car.Root.TransformPoint(inside?new Vector3(-.325f,1.156f,-.115f):new Vector3(0,1.04f,.826f))+Vector3.up*(bump*.35f);
+                var eye=car.Sedan?new Vector3(-.352f,1.132f,-.079f):new Vector3(-.325f,1.156f,-.115f);
+                cam.position=car.Root.TransformPoint(inside?eye:new Vector3(0,1.04f,.826f))+Vector3.up*(bump*.35f);
                 cam.LookAt(cam.position+front*12+right*(d.Steer*.54f)-Vector3.up*(inside?1.35f:1.12f));
                 main.fieldOfView=(inside?78:68)+v*.12f;
             }

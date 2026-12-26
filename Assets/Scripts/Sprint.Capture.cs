@@ -82,8 +82,35 @@ namespace Oka
             RenderHud();
             RenderTexture.active=null;
             yield return null;
-            if(action=="visual")
+            if(action=="cars")
             {
+                muted=motor.Muted=false;
+                SelectRace(false,1);view=0;miniMap=true;
+                Choose(Vehicle.Aka);Paint(1);yield return Shot("Aka");
+                Choose(Vehicle.Chirik);Paint(0);yield return Shot("Chirik");
+                page=Page.Settings;yield return Shot("CarSettings");
+                Inspect();angle=-1.55f;yield return Shot("Side");
+                Debug.Log("OKA_AUDIO Chirik "+motor.Peak);motor.Peak=0;
+                Panel(0);car.Animate(null,1,false);yield return Shot("Doors");
+                Panel(0);Panel(1);car.Animate(null,1,false);yield return Shot("Bonnet");
+                Panel(1);Panel(2);car.Animate(null,1,false);yield return Shot("Boot");
+                Panel(0);Panel(1);car.Animate(null,1,false);yield return Shot("All");
+                Inspect();angle=-.65f;Paint(5);yield return Shot("Tail");
+                angle=-2.32f;elevation=.22f;yield return Shot("Blue");
+                angle=-2.25f;elevation=.26f;radius=4.72f;
+                for(int i=0;i<3;i++)car.Open[i]=true;
+                car.Animate(null,1,false);yield return Shot("BlueOpen");
+                Race();yield return Shot("SedanRace");CameraMode();yield return Shot("SedanHood");
+                CameraMode();yield return Shot("SedanCabin");
+                Home();Choose(Vehicle.Aka);Paint(1);Inspect();
+                Panel(0);Panel(1);Panel(2);car.Animate(null,1,false);yield return Shot("AkaOpen");
+                motor.Peak=0;yield return new WaitForSecondsRealtime(.32f);
+                Debug.Log("OKA_AUDIO Aka "+motor.Peak);
+                Home();Race();yield return Shot("AkaCabin");
+            }
+            else if(action=="visual")
+            {
+                Choose(Vehicle.Aka);
                 SelectRace(false,1);view=0;miniMap=true;Paint(1);
                 yield return Shot("Menu");
                 SelectRace(true,3);Paint(3);
@@ -132,6 +159,8 @@ namespace Oka
             else
             {
                 bool host=action=="host";
+                view=0;muted=motor.Muted=false;Paint(host?1:5);miniMap=true;
+                Choose(host?Vehicle.Aka:Vehicle.Chirik);
                 Friends();
                 string path=Path.Combine(folder,"local-test.txt");
                 if(host)
@@ -153,7 +182,8 @@ namespace Oka
                 while(room!=null && room.Clock<4 && Now<end)yield return null;
                 yield return Shot(action+"-race");
                 if(room==null || room.Count<2 || room.Me.Car.Path<=0 || room.Players[1-room.MySlot].Car.Path<=0 ||
-                    !course.City || laps!=3 || room.Me.Car.Laps!=3 || !cityModel.activeSelf || landscape.activeSelf)
+                    !course.City || laps!=3 || room.Me.Car.Laps!=3 || !cityModel.activeSelf || landscape.activeSelf ||
+                    car.Sedan==host || rivals[1-room.MySlot].Sedan!=host)
                     Debug.LogError("Multiplayer race failed");
                 else Debug.Log("OKA_CONNECTED racers="+room.Count+" path="+room.Me.Car.Path+" opponent="+room.Players[1-room.MySlot].Car.Path);
                 yield return new WaitForSecondsRealtime(1.5f);

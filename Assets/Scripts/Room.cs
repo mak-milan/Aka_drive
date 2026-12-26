@@ -14,15 +14,16 @@ namespace Oka
     public sealed class Room : IDisposable
     {
         public const int Port=7777;
-        const int Protocol=0x02414B4F;
+        const int Protocol=0x03414B4F;
         enum Msg : byte { Hello=1, Input, World, Denied }
         public class Racer
         {
             public string Name;
             public int Paint, Slot;
+            public Vehicle Model;
             public Drive Car;
             public Keys Input;
-            public Racer(int slot,string name,int paint) {Slot=slot;Name=name;Paint=paint;}
+            public Racer(int slot,string name,int paint,Vehicle model=Vehicle.Aka) {Slot=slot;Name=name;Paint=paint;Model=model;}
         }
         public readonly Racer[] Players=new Racer[4];
         public int MySlot {get; private set;}=-1;
@@ -45,6 +46,7 @@ namespace Oka
         TcpListener listener;
         double now, start, nextSend, latency;
         int ticks, paint;
+        Vehicle vehicle;
         string driver;
         Keys lastKeys;
         static readonly float[] lanes={-1.2f,1.2f,-3.6f,3.6f};
@@ -141,24 +143,31 @@ namespace Oka
             return result;
         }
         public string Invite(string address)=>address+":"+ListenPort+"#"+Code;
-        public void Create(string name,int color,int port=Port,bool localOnly=false)
+        public void Create(string name,int color,int port=Port,bool localOnly=false,Vehicle model=Vehicle.Aka)
         {
             listener=new TcpListener(localOnly?IPAddress.Loopback:IPAddress.Any,port);
             try {listener.Start(8);}
             catch {Dispose();throw;}
             Code=Guid.NewGuid().ToString("N").Substring(0,16);
-            MySlot=0;Players[0]=new Racer(0,Clean(name),Mathf.Clamp(color,0,8));
+            MySlot=0;Players[0]=new Racer(0,Clean(name),Mathf.Clamp(color,0,8),model);
         }
-        public void Join(string invite,string name,int color,double time)
+        public void Join(string invite,string name,int color,double time,Vehicle model=Vehicle.Aka)
         {
             var parts=invite.Trim().Split(':','#');
             if(parts.Length!=3 || !IPAddress.TryParse(parts[0],out var ip) || ip.AddressFamily!=AddressFamily.InterNetwork ||
                !int.TryParse(parts[1],out int port) || port<1 || port>65535 || parts[2].Length!=16)
                 throw new FormatException("Вставьте приглашение целиком, вместе с кодом.");
-            Code=parts[2];driver=Clean(name);paint=Mathf.Clamp(color,0,8);now=time;
+            Code=parts[2];driver=Clean(name);paint=Mathf.Clamp(color,0,8);vehicle=model;now=time;
             var peer=new Peer(new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp),now);
             peers.Add(peer);
             peer.Connect=peer.Socket.BeginConnect(ip,port,null,null);
+        }
+        public void SetVehicle(Vehicle value)
+        {
+            if(Racing)return;
+            vehicle=value;
+            if(Me!=null)Me.Model=value;
+            nextSend=0;
         }
         public void SetPaint(int value)
         {
@@ -189,6 +198,12 @@ namespace Oka
             if(value>8)throw new InvalidDataException();
             return value;
         }
+        static Vehicle ReadVehicle(BinaryReader r)
+        {
+            var model=(Vehicle)r.ReadByte();
+            if(model!=Vehicle.Aka && model!=Vehicle.Chirik)throw new InvalidDataException();
+            return model;
+        }
         void Read(Peer p,Msg what,BinaryReader r)
         {
             if(!Host)
@@ -205,7 +220,7 @@ namespace Oka
                 if(Racing)Deny(p,"Заезд уже начался. Дождитесь следующего старта.");
                 int slot=Array.IndexOf(Players,null);
                 if(slot<0)Deny(p,"Все четыре места заняты.");
-                var player=new Racer(slot,Clean(r.ReadString()),ColorIndex(r));
+                var player=new Racer(slot,Clean(r.ReadString()),ColorIndex(r),ReadVehicle(r));
                 p.Echo=r.ReadDouble();p.Slot=slot;Players[slot]=player;nextSend=0;
             }
             else
@@ -214,7 +229,8 @@ namespace Oka
                 p.Echo=r.ReadDouble();
                 int round=r.ReadInt32();var input=(Keys)r.ReadByte();int color=ColorIndex(r);
                 var player=Players[p.Slot];
-                if(!Racing)player.Paint=color;
+                var model=ReadVehicle(r);
+                if(!Racing){player.Paint=color;player.Model=model;}
                 else if(round==Round)player.Input=input|(player.Input&Keys.Recover);
             }
         }
@@ -227,7 +243,7 @@ namespace Oka
             foreach(var p in Players)
             {
                 b.Write(p!=null);if(p==null)continue;
-                b.Write(p.Name);b.Write((byte)p.Paint);
+                b.Write(p.Name);b.Write((byte)p.Paint);b.Write((byte)p.Model);
                 if(!Racing)continue;
                 var d=p.Car;
                 b.Write(d.Pos.x);b.Write(d.Pos.y);b.Write(d.Pos.z);
@@ -263,7 +279,7 @@ namespace Oka
             {
                 if(!r.ReadBoolean()){ Players[i]=null;continue; }
                 var p=Players[i]??=new Racer(i,"",0);
-                p.Name=Clean(r.ReadString());p.Paint=ColorIndex(r);
+                p.Name=Clean(r.ReadString());p.Paint=ColorIndex(r);p.Model=ReadVehicle(r);
                 if(!Racing){p.Car=null;continue;}
                 var d=p.Car??=new Drive(Track,lanes[i],Laps);
                 d.Pos=new Vector3(F(),F(),F());
@@ -297,11 +313,11 @@ namespace Oka
                     {
                         if(!p.Connect.IsCompleted)continue;
                         p.Socket.EndConnect(p.Connect);p.Connect=null;
-                        p.Send(Msg.Hello,b=>{b.Write(Protocol);b.Write(Code);b.Write(driver);b.Write((byte)paint);b.Write(now);});
+                        p.Send(Msg.Hello,b=>{b.Write(Protocol);b.Write(Code);b.Write(driver);b.Write((byte)paint);b.Write((byte)vehicle);b.Write(now);});
                     }
                     p.Pump(this);
                     if(!Host && Me!=null && send)
-                        p.Send(Msg.Input,b=>{b.Write(now);b.Write(Round);b.Write((byte)keys);b.Write((byte)paint);});
+                        p.Send(Msg.Input,b=>{b.Write(now);b.Write(Round);b.Write((byte)keys);b.Write((byte)paint);b.Write((byte)vehicle);});
                 }
                 catch(Exception e) when (e is IOException || e is SocketException || e is TimeoutException ||
                     e is InvalidDataException || e is ArgumentException || e is FormatException || e is NotSupportedException)
