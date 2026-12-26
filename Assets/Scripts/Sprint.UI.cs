@@ -8,7 +8,7 @@ namespace Oka
     {
         static readonly Color Ink=new Color32(21,29,41,247), White=new Color32(255,251,238,255),
             Gold=new Color32(255,205,27,255), Soft=new Color32(201,215,223,255), Faint=new Color32(19,28,40,179);
-        Texture2D circle,shade,routeMap,arrow;
+        Texture2D circle,shade,routeMap,arrow,lakePreview,cityPreview;
         int mapped;
         Color32[] mapBase, mapPixels;
         GUIStyle type,field;
@@ -25,26 +25,41 @@ namespace Oka
             for(int y=0;y<h;y++)for(int x=0;x<w;x++)px[y*w+x]=pixel(x/(float)(w-1),y/(float)(h-1));
             t.SetPixels32(px);t.Apply();return t;
         }
-        static Vector2 Pin(Vector3 p)=>new Vector2(18+p.x*.357f,96-p.z*.315f);
+        static Vector2 Pin(Course track,Vector3 p)=>track.City
+            ?new Vector2(106+p.x*.664f,115-p.z*.15f)
+            :new Vector2(18+p.x*.357f,96-p.z*.315f);
+        Vector2 Pin(Vector3 p)=>Pin(course,p);
         void SetupHud()
         {
             circle=Texture(64,64,(x,y)=>new Color(1,1,1,Clamp01((.497f-Vector2.Distance(new Vector2(x,y),Vector2.one*.5f))*64)));
             shade=Texture(256,2,(x,y)=>new Color(.024f,.052f,.085f,.86f*(1-SmoothStep(0,1,Clamp01((x-.24f)/.76f)))));
             arrow=Texture(48,48,(x,y)=>Abs(x-.5f)<.42f*(1-y) && y>.23f-Abs(x-.5f)*.38f ? Gold:Color.clear);
             routeMap=new Texture2D(240,190,TextureFormat.RGBA32,false);
+            lakePreview=Preview(lake);cityPreview=Preview(city);
+        }
+        Texture2D Preview(Course track)
+        {
+            var texture=new Texture2D(240,190,TextureFormat.RGBA32,false);
             var px=new Color32[240*190];
             for(int pass=0;pass<2;pass++)
             {
                 int r=pass==0?6:3;
-                for(float s=0;s<course.Length;s+=1)
+                for(float s=0;s<track.Length;s+=1)
                 {
-                    var q=Pin(course.Road(s).pos);
+                    var q=Pin(track,track.Road(s).pos);
                     for(int i=-r;i<=r;i++)for(int j=-r;j<=r;j++)
                         if(i*i+j*j<=r*r)px[(189-RoundToInt(q.y)+j)*240+RoundToInt(q.x)+i]=pass==0?Ink:White;
                 }
             }
-            mapBase=px;mapPixels=(Color32[])px.Clone();
-            routeMap.SetPixels32(px);routeMap.Apply();
+            texture.SetPixels32(px);texture.Apply();
+            return texture;
+        }
+        void BuildMap()
+        {
+            mapped=0;
+            mapBase=(course.City?cityPreview:lakePreview).GetPixels32();
+            mapPixels=(Color32[])mapBase.Clone();
+            routeMap.SetPixels32(mapPixels);routeMap.Apply();
         }
         void ProgressMap(float path)
         {
@@ -122,6 +137,9 @@ namespace Oka
             if(Button(x-318,31,57,42,"C"))CameraMode();
             if(Button(x-385,31,57,42,"R"))requestRecovery=true;
         }
+        static string LengthLabel(float metres)=>(metres/1000).ToString("0.00").Replace('.',',')+" км";
+        string LapLabel=>laps+(laps==1?" круг":laps<5?" круга":" кругов");
+        string RaceLabel=>course.Name+"    /    "+LapLabel+"    /    "+LengthLabel(course.Length*laps);
         void Menu()
         {
             GUI.DrawTexture(new Rect(0,0,width*.59f,height),shade);
@@ -130,17 +148,58 @@ namespace Oka
             float y=height*.5f-222;
             Box(76,y+13,36,3,Gold);
             Text(127,y,430,29,"З А Е З Д   Н А   В Р Е М Я",15,White);
-            Text(75,y+26,542,119,"ГОРНЫЙ",98,White,TextAnchor.MiddleLeft,true);
+            Text(75,y+26,620,119,course.City?"ГОРОДСКОЙ":"ГОРНЫЙ",course.City?80:98,White,TextAnchor.MiddleLeft,true);
             Text(61,y+121,540,119,"СПРИНТ",98,Gold,TextAnchor.MiddleLeft,true);
-            Text(79,y+255,420,39,"Озёрный перевал    /    1,84 км",20,White);
+            Text(79,y+255,494,39,RaceLabel,20,White);
             if(Button(78,y+322,204,59,"СТАРТ    >>",true,21))Race();
             if(Button(295,y+322,215,59,"С ДРУЗЬЯМИ"))Friends();
-            Palette(78,y+416);
-            if(Button(400,y+396,110,40,"Осмотр",false,15))Inspect();
+            if(Button(78,y+395,204,49,"НАСТРОЙКИ",false,16))page=Page.Settings;
+            if(Button(295,y+395,215,49,"ОСМОТР",false,16))Inspect();
             Box(0,height-82,width,82,new Color(.024f,.06f,.095f,.63f));
             Text(62,height-76,860,68,"W A S D    Движение       Пробел    Ручник       C    Камера       R    На трассу       Esc    Меню",15,White);
             Right(width-412,height-76,230,68,"РЕКОРД",14,Gold);
             Right(width-177,height-76,120,68,best==0?"--:--.--":Stamp(best),21,White);
+        }
+        void TrackCard(float x,float y,Course track,Texture2D preview)
+        {
+            bool selected=track==course;
+            var r=new Rect(x,y,242,93);
+            bool hover=r.Contains(Event.current.mousePosition);
+            Box(x,y,242,93,selected?Gold:hover?White:new Color32(68,86,103,255),9);
+            Box(x+2,y+2,238,89,selected?new Color32(48,58,68,255):Ink,8);
+            GUI.color=selected?Gold:White;
+            GUI.DrawTexture(new Rect(x+7,y+16,77,61),preview);GUI.color=Color.white;
+            Text(x+88,y+14,152,34,track.Name,15,selected?Gold:White);
+            Text(x+88,y+47,145,30,LengthLabel(track.Length),15,Soft);
+            if(GUI.Button(r,GUIContent.none,GUIStyle.none) && !selected)SelectRace(track.City,laps);
+        }
+        void Settings()
+        {
+            GUI.DrawTexture(new Rect(0,0,width*.67f,height),shade);
+            float x=72,y=height*.5f-316;
+            Box(x-29,y-21,555,674,Ink,15);
+            Text(x,y,366,51,"НАСТРОЙКИ",35,Gold,TextAnchor.MiddleLeft,true);
+            if(Button(x+352,y+3,144,41,"Esc    НАЗАД",false,15)){Home();return;}
+            TrackCard(x,y+64,lake,lakePreview);TrackCard(x+254,y+64,city,cityPreview);
+            Text(x,y+169,292,47,"Круги     /     "+LengthLabel(course.Length*laps),18,White);
+            if(Button(x+302,y+170,50,45,"-"))SelectRace(course.City,laps==1?Drive.MaxLaps:laps-1);
+            Center(x+352,y+170,94,45,laps.ToString(),22,Gold);
+            if(Button(x+446,y+170,50,45,"+"))SelectRace(course.City,laps==Drive.MaxLaps?1:laps+1);
+            Box(x,y+231,496,1,new Color(1,1,1,.22f));
+            Text(x,y+241,200,30,"ЦВЕТ КУЗОВА",14,Soft);
+            Palette(x,y+296);Right(x+316,y+274,180,44,OkaCar.Names[color],17,White);
+            Box(x,y+330,496,1,new Color(1,1,1,.22f));
+            Text(x,y+346,186,45,"Камера",18,White);
+            if(Button(x+210,y+346,286,45,views[view]+"    >",false,16))CameraMode();
+            if(Button(x,y+403,242,45,miniMap?"Мини-карта   ВКЛ":"Мини-карта   ВЫКЛ",false,15))
+            {miniMap=!miniMap;Remember("minimap",miniMap?1:0);}
+            if(Button(x+254,y+403,242,45,Screen.fullScreen?"На весь экран":"В окне",false,15))Screen.fullScreen=!Screen.fullScreen;
+            if(Button(x,y+460,242,45,muted?"Звук   ВЫКЛ":"Звук   ВКЛ",false,16))ToggleSound();
+            if(Button(x+302,y+460,50,45,"-"))ChangeVolume(-1);
+            Center(x+352,y+460,94,45,(muted?0:volume*10)+"%",17,muted?Soft:White);
+            if(Button(x+446,y+460,50,45,"+"))ChangeVolume(1);
+            Text(x,y+521,496,38,course.City?"© OpenStreetMap contributors  ·  openstreetmap.org/copyright":"В сетевой игре трассу и круги выбирает хост.",14,Soft);
+            if(Button(x,y+575,496,55,"ГОТОВО",true))Home();
         }
         void Garage()
         {
@@ -172,12 +231,13 @@ namespace Oka
                 if(Button(x,y+439,143,52,"ВСТАВИТЬ",false,15))invite=GUIUtility.systemCopyBuffer.Trim();
                 if(Button(x+155,y+439,341,52,"ПРИСОЕДИНИТЬСЯ")){OpenRoom(false);return;}
                 Text(x,y+504,496,68,error==""?"Играйте в одной сети или через VPN. Для прямого\nвхода из интернета нужен доступ к TCP 7777.":error,15,error==""?Soft:Gold);
-                Text(x,y+587,496,33,"ОЗЁРНЫЙ ПЕРЕВАЛ     /     1,84 КМ",15,White);
+                Text(x,y+587,496,33,RaceLabel,15,White);
                 return;
             }
             if(room.Pending){Center(x,y+232,496,70,"Подключение...",25,White);return;}
             bool host=room.Host;
             Text(x,y+64,490,33,"КОМНАТА    /    "+room.Count+" ИЗ 4",16,Soft);
+            Right(x+174,y+64,322,33,RaceLabel,14,Gold);
             for(int i=0;i<4;i++)
             {
                 var p=room.Players[i];
@@ -225,7 +285,7 @@ namespace Oka
                 var p=sorted[i];float top=y+8+i*36;
                 Dot(x+21,top+18,7,OkaCar.Paint(p.Paint));
                 Text(x+39,top,w-151,36,(i+1)+".  "+p.Name,15,p==room.Me?Gold:White);
-                Right(x+w-120,top,105,36,p.Car.Finished?Stamp(p.Car.Time):Max(0,RoundToInt(course.Length-p.Car.Path))+" м",14,White);
+                Right(x+w-120,top,105,36,p.Car.Finished?Stamp(p.Car.Time):Max(0,RoundToInt(p.Car.Distance-p.Car.Path))+" м",14,White);
             }
             return 16+36*n;
         }
@@ -234,10 +294,11 @@ namespace Oka
             var d=drive;
             Box(42,28,232,116,Faint,9);
             Text(58,36,200,25,"В Р Е М Я",14,Gold);
+            Right(150,36,106,25,"КРУГ "+d.Lap+" / "+laps,14,White);
             Text(56,53,210,47,Stamp(d.Time),36,White);
-            Box(58,101,198,5,Faint);Box(58,101,198*Clamp01(d.Path/course.Length),5,Gold);
-            Text(58,110,99,29,"КП "+d.Cleared+" / 8",15,White);
-            Right(154,110,102,29,RoundToInt(course.Length-Max(0,d.Path))+" м",15,White);
+            Box(58,101,198,5,Faint);Box(58,101,198*Clamp01(d.Path/d.Distance),5,Gold);
+            Text(58,110,99,29,"КП "+d.LapGate+" / 8",15,White);
+            Right(154,110,102,29,RoundToInt(d.Distance-Clamp(d.Path,0,d.Distance))+" м",15,White);
             if(Multiplayer)
             {
                 Standings(42,155,308);
@@ -258,23 +319,17 @@ namespace Oka
             Text(x+73,y+1,146,84,RoundToInt(d.Kmh).ToString(),69,White,TextAnchor.MiddleRight,true);
             Text(x+230,y+44,65,32,"КМ/Ч",15,White);
             Box(x+91,y+85,183,6,Ink);Box(x+91,y+85,183*(.1f+.9f*d.Rpm),6,Gold);
-            Vector2 origin=new Vector2(40,height-214);
-            if(Event.current.type==EventType.Repaint)ProgressMap(d.Path);
-            GUI.DrawTexture(new Rect(origin.x,origin.y,240,190),routeMap);
-            for(int i=0;i<8;i++)
+            if(miniMap)DrawMap(d);
+            if(course.City)
             {
-                var q=Pin(course.Road(course.Gates[i]).pos)+origin;
-                float r=i==d.Cleared?7:4;
-                Dot(q.x,q.y,r+2,Ink);Dot(q.x,q.y,r,i<=d.Cleared?Gold:White);
+                string street=d.S<212 || d.S>=2332?"Первомайская улица":
+                    d.S<322?"Площадь Волкова":d.S<873?"Первомайская улица":
+                    d.S<1015?"Красная площадь":d.S<1666?"Улица Ушинского":
+                    d.S<1771?"Площадь Волкова":d.S<2146?"Комсомольская улица":"Богоявленская площадь";
+                float top=miniMap?height-257:height-78;
+                Box(42,top,244,36,Faint,7);
+                Center(42,top,244,36,street,15,White);
             }
-            if(Multiplayer)foreach(var p in room.Players)if(p!=null&&p!=room.Me)
-            {
-                var q=Pin(p.Car.Pos)+origin; Dot(q.x,q.y,9,Ink);Dot(q.x,q.y,6,OkaCar.Paint(p.Paint));
-            }
-            var pos=Pin(d.Pos)+origin;
-            Dot(pos.x,pos.y,12,Ink);
-            var old=GUI.matrix;GUIUtility.RotateAroundPivot(d.Yaw*Rad2Deg,pos);
-            GUI.DrawTexture(new Rect(pos.x-11,pos.y-12,22,22),arrow);GUI.matrix=old;
             string tip="";
             if(Multiplayer && room.Clock<.75f)
             {
@@ -293,13 +348,34 @@ namespace Oka
             }
             if(tip!=""){Box(width*.5f-150,height-87,300,45,Faint,7);Center(0,height-87,width,45,tip,19,Gold);}
         }
+        void DrawMap(Drive d)
+        {
+            Vector2 origin=new Vector2(40,height-214);
+            if(Event.current.type==EventType.Repaint)ProgressMap(d.Path-(d.Lap-1)*course.Length);
+            GUI.DrawTexture(new Rect(origin.x,origin.y,240,190),routeMap);
+            for(int i=0;i<course.Gates.Length;i++)
+            {
+                var q=Pin(course.Road(course.Gates[i]).pos)+origin;
+                float r=i==d.LapGate?7:4;
+                Dot(q.x,q.y,r+2,Ink);Dot(q.x,q.y,r,i<=d.LapGate?Gold:White);
+            }
+            if(Multiplayer)foreach(var p in room.Players)if(p!=null&&p!=room.Me)
+            {
+                var q=Pin(p.Car.Pos)+origin; Dot(q.x,q.y,9,Ink);Dot(q.x,q.y,6,OkaCar.Paint(p.Paint));
+            }
+            var pos=Pin(d.Pos)+origin;
+            Dot(pos.x,pos.y,12,Ink);
+            var dir=Pin(d.Pos+new Vector3(Sin(d.Yaw),0,Cos(d.Yaw)))-pos+origin;
+            var old=GUI.matrix;GUIUtility.RotateAroundPivot(Atan2(dir.x,-dir.y)*Rad2Deg,pos);
+            GUI.DrawTexture(new Rect(pos.x-11,pos.y-12,22,22),arrow);GUI.matrix=old;
+        }
         void Overlay()
         {
             bool paused=page==Page.Pause;
             Box(0,0,width,height,new Color(.01f,.025f,.045f,.55f));
             float x=width*.5f-228,y=height*.5f-239;
             Box(x-27,y-25,510,534,Ink,15);
-            Center(x,y,456,37,paused?(Multiplayer?"Время заезда идёт":"Озёрный перевал"):(record?"Новый рекорд":"Озёрный перевал"),18,Gold);
+            Center(x,y,456,37,paused && Multiplayer?"Время заезда идёт":record && !paused?"Новый рекорд":RaceLabel,18,Gold);
             Center(x,y+40,456,87,paused?"ПАУЗА":"ФИНИШ!",61,White);
             if(Multiplayer)
             {
@@ -309,7 +385,7 @@ namespace Oka
             else
             {
                 Center(x,y+133,456,75,Stamp(drive.Time),49,Gold);
-                Center(x,y+214,456,40,paused?"КП "+drive.Cleared+" / 8":"Рекорд    "+Stamp(best),20,Soft);
+                Center(x,y+214,456,40,paused?"Круг "+drive.Lap+" / "+laps+"     КП "+drive.LapGate+" / 8":"Рекорд    "+Stamp(best),20,Soft);
             }
             if(paused)
             {
@@ -342,6 +418,7 @@ namespace Oka
             switch(page)
             {
                 case Page.Home:Menu();break;
+                case Page.Settings:Settings();break;
                 case Page.Friends:FriendsScreen();break;
                 case Page.Inspect:Garage();break;
                 case Page.Race:Hud();break;

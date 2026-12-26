@@ -15,11 +15,15 @@ namespace Oka
         }
 
         public readonly float Length;
+        public readonly bool City;
+        public string Name => City?"Ярославль":"Озёрный перевал";
+        public string RecordPrefix(int laps) => !City && laps==1?"":(City?"yar.":"lake.")+laps+".";
         public readonly float[] Gates;
         readonly Sample[] nodes;
         readonly float step;
-        public Course(TextAsset track)
+        public Course(TextAsset track, bool city=false)
         {
+            City=city;
             using var r = new BinaryReader(new MemoryStream(track.bytes));
             Length = r.ReadSingle();
             nodes = new Sample[(int)r.ReadSingle()];
@@ -71,12 +75,22 @@ namespace Oka
         public float S, W, Path, Grade, Yaw, Rolling, Speed, Steer, Roll, Pitch, Rpm, Slip, Impact, Shake, Time;
         public int Cleared, Gear;
         public bool Braking, Started;
-        public readonly float[] Splits = new float[8];
-        public bool Finished => Cleared==8;
+        public const int MaxLaps=10;
+        public readonly float[] Splits;
+        public readonly int Laps;
+        public readonly float Distance;
+        public bool Finished => Cleared==Splits.Length;
+        readonly int gatesPerLap;
+        public int Lap => Min(Laps,Cleared/gatesPerLap+1);
+        public int LapGate => Finished?gatesPerLap:Cleared%gatesPerLap;
         public float Kmh => Abs(Speed)*3.6f;
         static readonly float[] gearLimits={28,28,55,86,115,148};
-        public Drive(Course course,float lane=0)
+        public Drive(Course course,float lane=0,int laps=1)
         {
+            Laps=Clamp(laps,1,MaxLaps);
+            gatesPerLap=course.Gates.Length;
+            Splits=new float[Laps*gatesPerLap];
+            Distance=Laps*course.Length;
             Path=-14;
             S=course.Length+Path;
             Recover(course,lane);
@@ -146,7 +160,7 @@ namespace Oka
                 }
             }
             if(Path>=0 && !Started){Started=true;if(!online)Time=0;}
-            if(Started && Path>=course.Gates[Cleared]){Splits[Cleared++]=Time;}
+            if(Started && Path>=(Lap-1)*course.Length+course.Gates[LapGate])Splits[Cleared++]=Time;
             Gear=Speed<-.1f?-1:Kmh<28?1:Kmh<55?2:Kmh<86?3:Kmh<115?4:5;
             Rpm=Clamp01(Kmh/gearLimits[Max(0,Gear)]*.94f+(gas?.05f:0));
         }

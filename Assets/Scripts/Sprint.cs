@@ -13,10 +13,13 @@ namespace Oka
         public GameObject model, landscape, carPrefab;
         public Material mirrorMaterial, rubber;
         public Font display;
-        enum Page { Home, Inspect, Friends, Race, Pause, Results }
+        enum Page { Home, Settings, Inspect, Friends, Race, Pause, Results }
         Page page;
         Room room;
-        Course course;
+        Course course, lake, city;
+        GameObject cityModel;
+        bool selectedCity, miniMap;
+        int selectedLaps, laps, volume;
         Drive drive;
         OkaCar car;
         readonly OkaCar[] rivals=new OkaCar[4];
@@ -30,7 +33,7 @@ namespace Oka
         List<string> addresses;
         bool record, muted, requestRecovery;
         float heading, angle, elevation, radius, best, flash, lastImpact, copyTimer;
-        float[] splits=new float[8];
+        float[] splits;
         double remainder;
         static double Now=>Time.realtimeSinceStartupAsDouble;
         static readonly string[] views={"Сзади","С капота","Из салона"};
@@ -44,9 +47,8 @@ namespace Oka
             QualitySettings.shadowCascades=2;
             QualitySettings.shadows=ShadowQuality.All;
             QualitySettings.antiAliasing=4;
-            course=new Course(track);
-            startSign=landscape.transform.Find("start").gameObject;
-            finishSign=landscape.transform.Find("finish").gameObject;
+            lake=new Course(track);
+            city=new Course(Resources.Load<TextAsset>("YaroslavlTrack"),true);
             rear=new GameObject("Rear view").AddComponent<Camera>();
             rear.enabled=false;rear.cullingMask=~(1<<8);
             rear.nearClipPlane=.16f;rear.farClipPlane=2700;rear.fieldOfView=36;
@@ -56,8 +58,12 @@ namespace Oka
             car=new OkaCar(model.transform,glass,rubber);
             motor=gameObject.AddComponent<Motor>();
             driver=PlayerPrefs.GetString("driverName","Пилот "+UnityEngine.Random.Range(10,100));
-            best=PlayerPrefs.GetFloat("best");
-            for(int i=0;i<8;i++)splits[i]=PlayerPrefs.GetFloat("split"+i);
+            selectedCity=PlayerPrefs.GetInt("city",0)==1;
+            selectedLaps=Clamp(PlayerPrefs.GetInt("laps",1),1,Drive.MaxLaps);
+            miniMap=PlayerPrefs.GetInt("minimap",1)==1;
+            view=Clamp(PlayerPrefs.GetInt("camera",0),0,2);
+            volume=Clamp(PlayerPrefs.GetInt("volume",10),1,10);
+            motor.Volume=volume*.1f;
             color=Clamp(PlayerPrefs.GetInt("paint",1),0,8);
             muted=PlayerPrefs.GetInt("muted",0)==1;
             motor.Muted=muted;
@@ -77,15 +83,51 @@ namespace Oka
         void Home()
         {
             room?.Dispose();room=null;error="";
+            SetRace(selectedCity?city:lake,selectedLaps);
             page=Page.Home;Park();Studio();
         }
+        static void Remember(string key,int value)
+        {
+#if !OKA_CAPTURE
+            PlayerPrefs.SetInt(key,value);PlayerPrefs.Save();
+#endif
+        }
+        void SelectRace(bool useCity,int count)
+        {
+            selectedCity=useCity;selectedLaps=Clamp(count,1,Drive.MaxLaps);
+            Remember("city",selectedCity?1:0);Remember("laps",selectedLaps);
+            SetRace(selectedCity?city:lake,selectedLaps);
+            Park();Studio();
+        }
+        // A guest borrows the host's route without changing their saved solo setup.
+        void SetRace(Course next,int count)
+        {
+            if(course==next && laps==count)return;
+            if(course!=next)
+            {
+                course=next;
+                if(course.City && !cityModel)cityModel=Instantiate(Resources.Load<GameObject>("Yaroslavl"));
+                landscape.SetActive(!course.City);
+                if(cityModel)cityModel.SetActive(course.City);
+                var world=(course.City?cityModel:landscape).transform;
+                startSign=world.Find("start").gameObject;
+                finishSign=world.Find("finish").gameObject;
+                BuildMap();
+            }
+            laps=count;
+            string prefix=course.RecordPrefix(laps);
+            best=PlayerPrefs.GetFloat(prefix+"best");
+            splits=new float[course.Gates.Length*laps];
+            for(int i=0;i<splits.Length;i++)splits[i]=PlayerPrefs.GetFloat(prefix+"split"+i);
+        }
+        float ParkingSpot=>course.City?2228:-20;
         void Park()
         {
             drive=null;motor.Active=false;
             HideRivals();
             startSign.SetActive(true);finishSign.SetActive(false);
             car.Close();
-            var a=course.Road(-20);
+            var a=course.Road(ParkingSpot);
             car.Root.SetPositionAndRotation(a.pos+.012f*Vector3.up,Quaternion.Euler(-Atan(a.grade)*Rad2Deg,a.Yaw*Rad2Deg,0));
             angle=-2.39f;elevation=.072f;radius=5.6f;
             rear.enabled=false;
@@ -108,10 +150,11 @@ namespace Oka
         void Paint(int n)
         {
             color=n;car.SetColor(color);room?.SetPaint(n);
-            PlayerPrefs.SetInt("paint",n);PlayerPrefs.Save();
+            Remember("paint",n);
         }
         void Friends()
         {
+            SetRace(selectedCity?city:lake,selectedLaps);
             page=Page.Friends;Park();addresses=Room.Addresses();
             index=0;address=addresses[0];error="";
         }
@@ -121,7 +164,7 @@ namespace Oka
 #if !OKA_CAPTURE
             PlayerPrefs.SetString("driverName",driver);PlayerPrefs.Save();
 #endif
-            room=new Room(course);
+            room=new Room(lake,city,course.City,laps);
             error="";
             try
             {
@@ -142,7 +185,7 @@ namespace Oka
         {
             page=Page.Race;
             car.Close();
-            drive=Multiplayer?room.Me.Car:new Drive(course);
+            drive=Multiplayer?room.Me.Car:new Drive(course,laps:laps);
             remainder=0;cue=-1;shownGate=0;lastImpact=0;requestRecovery=false;
             flash=0;heading=drive.Yaw;
             startSign.SetActive(true);finishSign.SetActive(false);
@@ -155,8 +198,9 @@ namespace Oka
             record=!Multiplayer&&(best==0 || drive.Time<best);
             if(!record)return;
             best=drive.Time;
-            PlayerPrefs.SetFloat("best",best);
-            for(int i=0;i<8;i++){splits[i]=drive.Splits[i];PlayerPrefs.SetFloat("split"+i,splits[i]);}
+            string prefix=course.RecordPrefix(laps);
+            PlayerPrefs.SetFloat(prefix+"best",best);
+            for(int i=0;i<splits.Length;i++){splits[i]=drive.Splits[i];PlayerPrefs.SetFloat(prefix+"split"+i,splits[i]);}
             PlayerPrefs.Save();
         }
         void ReturnToRoom()
@@ -164,9 +208,19 @@ namespace Oka
             if(room.Host)room.Reset();
             page=Page.Friends;Park();
         }
-        void ToggleSound(){muted=!muted;motor.Muted=muted;PlayerPrefs.SetInt("muted",muted?1:0);motor.Cue(660);}
+        void ToggleSound(){muted=!muted;motor.Muted=muted;Remember("muted",muted?1:0);motor.Cue(660);}
+        void ChangeVolume(int delta)
+        {
+            volume=Clamp(volume+delta,1,10);
+            motor.Volume=volume*.1f;Remember("volume",volume);
+            if(muted)ToggleSound();else motor.Cue(660);
+        }
         void Pause(){page=page==Page.Pause?Page.Race:Page.Pause;}
-        void CameraMode(){view=(view+1)%3;heading=drive.Yaw;Tell(views[view]);}
+        void CameraMode()
+        {
+            view=(view+1)%3;Remember("camera",view);
+            if(drive!=null){heading=drive.Yaw;Tell(views[view]);}
+        }
         void Tell(string s){notice=s;flash=1.35f;}
         static bool Hit(KeyCode key)=>Input.GetKeyDown(key);
         static bool Held(KeyCode a,KeyCode b)=>Input.GetKey(a)||Input.GetKey(b);
@@ -238,6 +292,7 @@ namespace Oka
                 try{room.Tick(Now,keys);}
                 catch(SocketException){Lost("Ошибка сети. Проверьте подключение.");return;}
                 if(room.Error!=null){Lost(room.Error);return;}
+                if(room.Track!=course || room.Laps!=laps){SetRace(room.Track,room.Laps);Park();}
                 if(room.Racing && !InRace)Race();
                 if(!room.Racing && InRace)ReturnToRoom();
                 if(room.Racing)drive=room.Me.Car;
@@ -271,10 +326,11 @@ namespace Oka
                 {
                     int i=drive.Cleared-1;shownGate=drive.Cleared;
                     float diff=drive.Splits[i]-splits[i];
-                    Tell("КП "+shownGate+"    "+(!Multiplayer && splits[i]>0?diff.ToString("+0.00;-0.00;0.00")+" с":Stamp(drive.Time)));
+                    string checkpoint=drive.LapGate==0?"Круг "+drive.Lap+" / "+laps:"КП "+drive.LapGate;
+                    Tell(checkpoint+"    "+(!Multiplayer && splits[i]>0?diff.ToString("+0.00;-0.00;0.00")+" с":Stamp(drive.Time)));
                     motor.Cue(970);
                 }
-                bool end=drive.Started && drive.Path>12;
+                bool end=drive.Started && drive.Lap==laps && drive.Path>(laps-1)*course.Length+12;
                 if(end!=finishSign.activeSelf){finishSign.SetActive(end);startSign.SetActive(!end);}
                 car.Move(course,drive,dt,Multiplayer&&!room.Host,view==2);
                 Follow(dt);
@@ -306,13 +362,14 @@ namespace Oka
             main.ResetProjectionMatrix();
             bool menu=page!=Page.Inspect;
             float size=Max(.95f,(menu?1.71f:1.33f)/main.aspect);
-            float a=angle-course.Road(-20).Yaw;
+            float a=angle-course.Road(ParkingSpot).Yaw;
             var p=car.Root.position;
-            main.transform.position=p+new Vector3(Sin(a)*Cos(elevation),Sin(elevation),-Cos(a)*Cos(elevation))*radius*Min(1.13f,size)+Vector3.up*.71f;
+            float distance=page==Page.Settings||page==Page.Friends?radius*1.1f:radius;
+            main.transform.position=p+new Vector3(Sin(a)*Cos(elevation),Sin(elevation),-Cos(a)*Cos(elevation))*distance*Min(1.13f,size)+Vector3.up*.71f;
             main.transform.LookAt(p+Vector3.up*.74f);
             main.fieldOfView=2*Atan(Tan((menu?37:42)*PI/360)*size/Min(1.13f,size))*Rad2Deg;
             var mat=main.projectionMatrix;
-            mat[0,2]=page==Page.Friends?-.411f:menu?-.344f:0;mat[1,2]=menu?.10f:-.06f;
+            mat[0,2]=page==Page.Friends || page==Page.Settings?-.411f:menu?-.344f:0;mat[1,2]=menu?.10f:-.06f;
             main.projectionMatrix=mat;
         }
         void Follow(float dt)

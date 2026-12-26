@@ -19,7 +19,9 @@ public static class Checks
         if(d==null)return Keys.Gas;
         var target=c.Road(d.S+11).pos-d.Pos;
         float delta=Course.Angle(Atan2(target.x,target.z)-d.Yaw)-d.Steer*.14f;
-        Keys k=d.Speed<20?Keys.Gas:0;
+        bool tight=Abs(Course.Angle(c.Road(d.S+30).Yaw-c.Road(d.S).Yaw))>.75f;
+        float speed=tight?13:20;
+        Keys k=d.Speed<speed?Keys.Gas:d.Speed>speed+1?Keys.Brake:0;
         if(Abs(delta)>.021f)k|=delta<0?Keys.Left:Keys.Right;
         return k;
     }
@@ -40,13 +42,54 @@ public static class Checks
         Check(reverse.Speed<0 && reverse.Cleared==0 && !reverse.Started,"reverse cannot skip checkpoints");
         reverse.Recover(c);
         Check(reverse.Speed==0 && reverse.W==0,"recovery");
-        using var host=new Room(c);
-        using var first=new Room(c);
-        using var second=new Room(c);
-        using var third=new Room(c);
-        using var invalid=new Room(c);
-        using var full=new Room(c);
-        using var late=new Room(c);
+        var lake=c;
+        var city=new Course(AssetDatabase.LoadAssetAtPath<TextAsset>("Assets/Resources/YaroslavlTrack.bytes"),true);
+        var model=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Yaroslavl.oka");
+        Check(model && model.transform.Find("start") && model.transform.Find("finish"),"city scenery and timing gantry");
+        Check(Abs(city.Length-2514.96f)<.1f,"Yaroslavl length");
+        Check(lake.RecordPrefix(1)=="" && lake.RecordPrefix(2)!=city.RecordPrefix(2) &&
+            city.RecordPrefix(1)!=city.RecordPrefix(2),"independent records and legacy key");
+        foreach(var route in new[]{lake,city})
+        {
+            var run=new Drive(route,laps:2);
+            int contacts=0;
+            for(int i=0;i<50000 && !run.Finished;i++)
+            {
+                var previous=run.Cleared;
+                run.Step(route,Auto(route,run),false);
+                if(run.Impact>0)contacts++;
+                if(previous==7 && run.Cleared==8)
+                {
+                    Check(!run.Finished && run.Lap==2 && run.LapGate==0,"intermediate lap, "+route.Name);
+                    run.Recover(route);
+                    Check(run.Lap==2 && run.Cleared==8 && run.Speed==0,"recovery preserves lap");
+                }
+            }
+            Check(run.Finished && run.Path>=route.Length*2 && run.Time>130,
+                route.Name+" 2 laps, time="+run.Time+", impact ticks="+contacts+", path="+run.Path);
+            for(int i=1;i<run.Splits.Length;i++)
+                if(run.Splits[i]<=run.Splits[i-1])throw new Exception("Invalid checkpoint times");
+            Check(new Drive(route,laps:100).Laps==Drive.MaxLaps && new Drive(route,laps:0).Laps==1,"lap limits");
+            var marathon=new Drive(route,laps:Drive.MaxLaps);
+            for(int i=0;i<195000 && !marathon.Finished;i++)marathon.Step(route,Auto(route,marathon),false);
+            Check(marathon.Finished && marathon.Cleared==80 && marathon.Lap==10 &&
+                marathon.Splits[79]==marathon.Time,"ten laps and 80 checkpoints, "+route.Name);
+        }
+        Network(lake,city,false,1);
+        Network(lake,city,true,2);
+    }
+
+    static void Network(Course lake,Course city,bool useCity,int laps)
+    {
+        var c=useCity?city:lake;
+        Room Guest()=>new Room(lake,city,!useCity,3);
+        using var host=new Room(lake,city,useCity,laps);
+        using var first=Guest();
+        using var second=Guest();
+        using var third=Guest();
+        using var invalid=Guest();
+        using var full=Guest();
+        using var late=Guest();
         host.Create("Макс",3,0,true);
         host.Begin(0);
         Check(!host.Racing,"one player cannot start a multiplayer race");
@@ -66,11 +109,12 @@ public static class Checks
                 second.Tick(clock,Keys.Gas);third.Tick(clock,Keys.Gas);
                 invalid.Tick(clock,0);full.Tick(clock,0);
                 late.Tick(clock,0);
-                if(i%5==0)Thread.Sleep(1);
+                if(i==0 || i%30==0)Thread.Sleep(1);
             }
         }
         RunTicks(120);
         Check(host.Count==4 && first.Count==4 && third.Count==4 && first.Me.Name=="Аня","four direct peers");
+        Check(first.Track==c && first.Laps==laps && third.Track==c,"host track and laps sync");
         first.Begin(clock);RunTicks(20);
         Check(!first.Racing && !host.Racing,"only the creator can start");
         Check(invalid.Error!=null && invalid.Error.Contains("код"),"wrong invitation denied");
@@ -87,9 +131,10 @@ public static class Checks
         Check(first.Racing && first.Clock<0 && host.Me.Car.Speed==0 && first.Me.Car.Speed==0,"countdown locks cars");
         RunTicks(240);
         Check(first.Me.Car.Path>0 && host.Me.Car.Path>0 && first.Players[0].Car.Path>0,"both cars cross start");
-        for(int i=0;i<160&&!host.AllFinished;i++)RunTicks(60);
+        for(int i=0;i<190*laps&&!host.AllFinished;i++)RunTicks(60);
         RunTicks(30);
-        Check(host.AllFinished && first.AllFinished,"both finish with host timing");
+        Check(host.AllFinished && first.AllFinished && first.Me.Car.Cleared==8*laps,
+            "both finish with host timing, "+c.Name+" "+laps+" laps");
         float score=host.Me.Car.Time;RunTicks(60);
         Check(score==first.Players[0].Car.Time && score==host.Me.Car.Time,"finish scores identical and frozen");
         host.Reset();RunTicks(40);

@@ -14,7 +14,7 @@ namespace Oka
     public sealed class Room : IDisposable
     {
         public const int Port=7777;
-        const int Protocol=0x01414B4F;
+        const int Protocol=0x02414B4F;
         enum Msg : byte { Hello=1, Input, World, Denied }
         public class Racer
         {
@@ -38,7 +38,9 @@ namespace Oka
         public int Round {get; private set;}
         public int Ping => (int)(latency*2000);
         public int ListenPort => ((IPEndPoint)listener.LocalEndpoint).Port;
-        readonly Course course;
+        readonly Course lake,city;
+        public Course Track {get; private set;}
+        public int Laps {get; private set;}
         readonly List<Peer> peers=new List<Peer>();
         TcpListener listener;
         double now, start, nextSend, latency;
@@ -106,7 +108,12 @@ namespace Oka
             public void Dispose()=>Socket.Dispose();
         }
 
-        public Room(Course track) {course=track;}
+        public Room(Course lake,Course city,bool useCity,int laps)
+        {
+            this.lake=lake;this.city=city;
+            Track=useCity?city:lake;
+            Laps=Mathf.Clamp(laps,1,Drive.MaxLaps);
+        }
         public static string Clean(string name)
         {
             var s=new StringBuilder();
@@ -163,7 +170,7 @@ namespace Oka
         {
             if(!Host||Racing||Count<2)return;
             Racing=true;Round++;start=time+3.15;now=time;ticks=0;nextSend=0;
-            foreach(var p in Players)if(p!=null){p.Car=new Drive(course,lanes[p.Slot]);p.Input=0;}
+            foreach(var p in Players)if(p!=null){p.Car=new Drive(Track,lanes[p.Slot],Laps);p.Input=0;}
         }
         public void Reset()
         {
@@ -216,6 +223,7 @@ namespace Oka
             // Subtract time spent waiting for the host's next snapshot from the RTT sample.
             b.Write(Protocol);b.Write((byte)peer.Slot);b.Write(peer.Echo+now-peer.Seen);
             b.Write(Round);b.Write(Racing);b.Write(Racing?Clock:0);
+            b.Write(Track.City);b.Write((byte)Laps);
             foreach(var p in Players)
             {
                 b.Write(p!=null);if(p==null)continue;
@@ -237,6 +245,11 @@ namespace Oka
             if(sample>=0 && sample<1)latency=latency==0?sample:.85*latency+.15*sample;
             int round=r.ReadInt32();bool racing=r.ReadBoolean();
             float clock=r.ReadSingle();
+            var track=r.ReadBoolean()?city:lake;
+            int laps=r.ReadByte();
+            if(laps<1 || laps>Drive.MaxLaps || (Racing && (Track!=track || Laps!=laps)))
+                throw new InvalidDataException();
+            Track=track;Laps=laps;
             if(float.IsNaN(clock) || Math.Abs(clock)>1000000)throw new InvalidDataException();
             if(racing && (!Racing || round!=Round || clock<-.35f))start=now-clock-latency;
             Racing=racing;Round=round;
@@ -252,13 +265,13 @@ namespace Oka
                 var p=Players[i]??=new Racer(i,"",0);
                 p.Name=Clean(r.ReadString());p.Paint=ColorIndex(r);
                 if(!Racing){p.Car=null;continue;}
-                var d=p.Car??=new Drive(course,lanes[i]);
+                var d=p.Car??=new Drive(Track,lanes[i],Laps);
                 d.Pos=new Vector3(F(),F(),F());
                 d.S=F();d.W=F();d.Path=F();d.Grade=F();d.Yaw=F();
                 d.Speed=F();d.Steer=F();d.Roll=F();d.Pitch=F();
                 d.Rpm=F();d.Slip=F();d.Shake=F();d.Impact=F();d.Time=F();
                 d.Cleared=r.ReadByte();d.Gear=r.ReadSByte();d.Braking=r.ReadBoolean();d.Started=r.ReadBoolean();
-                if(d.Cleared>8 || d.S<0 || d.S>course.Length)throw new InvalidDataException();
+                if(d.Cleared>d.Splits.Length || d.S<0 || d.S>Track.Length)throw new InvalidDataException();
             }
             if(Me==null||Players[0]==null)throw new InvalidDataException();
         }
@@ -306,7 +319,7 @@ namespace Oka
                     ticks++;
                     foreach(var p in Players)if(p!=null && !p.Car.Finished)
                     {
-                        p.Car.Step(course,p.Input,true);
+                        p.Car.Step(Track,p.Input,true);
                         p.Car.Time=ticks/120f;
                         p.Input&=~Keys.Recover;
                     }

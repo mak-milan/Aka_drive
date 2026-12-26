@@ -9,6 +9,7 @@ namespace Oka
     {
         public volatile float Rpm, Gas, Speed, Slip;
         public volatile bool Active, Muted;
+        public volatile float Volume=1;
         volatile int cue;
         double phase, tone, t, level, noise, freq;
         int rate;
@@ -34,7 +35,7 @@ namespace Oka
                 double value=level*(engine+noise*(Speed*.042+Slip*2.7));
                 if(t<.34 && tone>0)value+=.12*Math.Sin(2*Math.PI*t*tone)*Math.Exp(-17*t);
                 t+=step;
-                for(int j=0;j<channels;j++)data[i+j]=Muted?0:(float)value;
+                for(int j=0;j<channels;j++)data[i+j]=Muted?0:(float)value*Volume;
             }
         }
     }
