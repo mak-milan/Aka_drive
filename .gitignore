@@ -1,0 +1,34 @@
+# Unity generates these folders locally.
+/[Ll]ibrary/
+/[Ll]ogs/
+/[Tt]emp/
+/[Uu]ser[Ss]ettings/
+/[Oo]bj/
+/[Bb]uild*/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+/[Aa]ssets/StreamingAssets/aa.meta
+/[Aa]ssets/StreamingAssets/aa/
+
+# IDE and OS files
+*.csproj
+*.sln*
+.vs/
+.idea/
+*.user
+*.userprefs
+*.suo
+.DS_Store
+Thumbs.db
+
+# Local tooling, private configuration and distribution archives
+*.zip
+/Tools/.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+*.pfx
+*.keystore
+*.jks
